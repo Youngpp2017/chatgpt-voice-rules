@@ -34,7 +34,8 @@ jobs:
           set -euo pipefail
           curl --fail --silent --show-error --location --proto '=https' --max-time 45 --retry 2 https://openai.com/chatgpt-voice.json -o "$RUNNER_TEMP/chatgpt-voice.json"
           python3 scripts/update_rules.py "$RUNNER_TEMP/chatgpt-voice.json" ChatGPT-Voice.list
-          git add -- ChatGPT-Voice.list
+          python3 -c 'from pathlib import Path; p=Path("ChatGPT-Voice.list"); Path("ChatGPT-Voice-SR.list").write_text("".join(("IP-CIDR6" if ":" in x else "IP-CIDR") + "," + x + ",no-resolve\n" for x in p.read_text().splitlines() if x), encoding="ascii")'
+          git add -- ChatGPT-Voice.list ChatGPT-Voice-SR.list
           if git diff --cached --quiet; then
             echo 'Voice IP ranges unchanged.'
             exit 0
