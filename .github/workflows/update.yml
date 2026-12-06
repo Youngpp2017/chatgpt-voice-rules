@@ -6,7 +6,7 @@ on:
       - .github/workflows/update.yml
       - scripts/update_rules.py
   schedule:
-    - cron: '13 22 * * *'
+    - cron: '23 1-23/3 * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,18 +15,32 @@ concurrency:
   cancel-in-progress: false
 jobs:
   update:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Select alternate UTC days
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+      - name: Check time since last successful validation
         id: gate
         shell: bash
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != schedule ]] || (( ($(date -u +%s) - 79980) / 86400 % 2 == 0 )); then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          state=.github/voice-rules-last-success
+          now=$(date -u +%s)
+          if [[ "$GITHUB_EVENT_NAME" == schedule && -f "$state" ]]; then
+            last=$(cat "$state")
+            if [[ ! "$last" =~ ^[1-9][0-9]{9}$ ]] || (( last > now )); then
+              echo "::error::Invalid last-success timestamp"
+              exit 1
+            fi
+            if (( now - last < 172800 )); then
+              echo 'Less than 48 hours since last validation; no fetch needed.'
+              exit 0
+            fi
           fi
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        if: steps.gate.outputs.run == 'true'
+          echo "run=true" >> "$GITHUB_OUTPUT"
       - name: Validate feed and publish changes
         if: steps.gate.outputs.run == 'true'
         shell: bash
@@ -37,8 +51,9 @@ jobs:
           python3 -c 'from pathlib import Path; p=Path("ChatGPT-Voice.list"); Path("ChatGPT-Voice-SR.list").write_text("".join(("IP-CIDR6" if ":" in x else "IP-CIDR") + "," + x + ",no-resolve\n" for x in p.read_text().splitlines() if x), encoding="ascii")'
           git add -- ChatGPT-Voice.list ChatGPT-Voice-SR.list
           if git diff --cached --quiet; then
-            echo 'Voice IP ranges unchanged.'
-            exit 0
+            echo 'Voice IP ranges unchanged; recording successful validation.'
           fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update ChatGPT Voice IP ranges'
+          date -u +%s > .github/voice-rules-last-success
+          git add -- .github/voice-rules-last-success
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Validate ChatGPT Voice IP ranges'
           git push
